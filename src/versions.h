@@ -24,6 +24,13 @@ std::string LatestVersion(const Software& software);
 // instant. Not thread-safe.
 void PreloadLatestVersions(std::span<const Id> ids);
 
+enum class VersionStatus { kExists, kMissing, kUnknown };
+
+// Checks online whether the chosen version can be downloaded. The version must
+// have passed IsValidVersion(). Returns kUnknown if there was no clear answer,
+// e.g. when offline.
+VersionStatus CheckVersion(const Choice& choice);
+
 }  // namespace qes
 
 #endif  // QES_VERSIONS_H_

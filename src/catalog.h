@@ -51,6 +51,9 @@ struct Software {
   // is the version.
   std::string_view version_url;
   std::string_view version_pattern;
+  // Page that exists only if a version does, with "{}" in place of the version.
+  // Empty for software with a Docker image, as Docker Hub is checked instead.
+  std::string_view release_url;
   // Needs at least one of these in the stack. Empty means it works with
   // everything.
   std::span<const Id> works_with;

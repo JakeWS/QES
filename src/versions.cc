@@ -41,6 +41,19 @@ std::string LookUp(const Software& software) {
   return match[1].str();
 }
 
+// Returns the address of a page that exists only if the chosen version does.
+std::string ReleaseUrl(const Choice& choice) {
+  const Software& software = *choice.software;
+  if (!software.image.empty()) {
+    const std::string image = ImageReference(choice);
+    return std::format(
+        "https://hub.docker.com/v2/repositories/library/{}/tags/{}",
+        software.image, image.substr(image.find(':') + 1));
+  }
+  std::string url(software.release_url);
+  return url.replace(url.find("{}"), 2, choice.version);
+}
+
 }  // namespace
 
 bool IsValidVersion(std::string_view text) {
@@ -71,6 +84,17 @@ void PreloadLatestVersions(std::span<const Id> ids) {
   for (auto& [id, result] : pending) {
     Cache().insert_or_assign(id, result.get());
   }
+}
+
+VersionStatus CheckVersion(const Choice& choice) {
+  // Prints the headers, then the status code after any redirects.
+  const std::optional<std::string> response = Capture(
+      std::format("curl -sIL --max-time 10 -w \"%{{http_code}}\" \"{}\"",
+                  ReleaseUrl(choice)));
+  if (!response) return VersionStatus::kUnknown;
+  if (response->ends_with("200")) return VersionStatus::kExists;
+  if (response->ends_with("404")) return VersionStatus::kMissing;
+  return VersionStatus::kUnknown;
 }
 
 }  // namespace qes

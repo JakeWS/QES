@@ -77,7 +77,7 @@ bool InstallStack(const Stack& stack) {
 
 // Shows the ready-made stacks. Returns nothing if the user goes back.
 std::optional<Stack> ChooseQuickStack() {
-  console::ShowScreen("Quick setup");
+  console::ShowScreen("Quick");
   std::println("  Looking up the latest versions...");
 
   std::vector<Id> ids;
@@ -86,7 +86,7 @@ std::optional<Stack> ChooseQuickStack() {
   }
   PreloadLatestVersions(ids);
 
-  console::ShowScreen("Quick setup");
+  console::ShowScreen("Quick");
   std::vector<Stack> stacks;
   for (const QuickStack& quick : QuickStacks()) {
     Stack& stack = stacks.emplace_back();
@@ -107,19 +107,36 @@ std::optional<Stack> ChooseQuickStack() {
   return stacks[choice - 1];
 }
 
-// Asks for a version of `software`. Returns nothing if input ends.
+// Asks until the answer is a version of `software` that exists, or one that
+// can't be checked. Returns nothing if input ends.
 std::optional<std::string> PromptVersion(const Software& software) {
+  const std::string latest = LatestVersion(software);
+  // The number is left out if the lookup failed.
   const std::string question =
-      std::format("{} version (Enter for latest): ", software.name);
+      std::format("{} version (Leave blank for latest{}): ", software.name,
+                  latest == kLatest ? "" : std::format(" | v{}", latest));
   while (std::optional<std::string> version = console::Prompt(question)) {
     if (version->starts_with('v')) version->erase(0, 1);
     if (version->empty() || *version == kLatest) {
-      version = LatestVersion(software);
-      std::println("  Using {} {}", software.name, *version);
-      return version;
+      std::println("  Using {} {}", software.name, latest);
+      return latest;
     }
-    if (IsValidVersion(*version)) return version;
-    std::println("  Enter a version such as 3.1.2.");
+    if (!IsValidVersion(*version)) {
+      std::println("  Enter a version such as 3.1.2.");
+      continue;
+    }
+    switch (CheckVersion({&software, *version})) {
+      case VersionStatus::kExists:
+        return version;
+      case VersionStatus::kMissing:
+        std::println("  Couldn't find {} {}. Try another version.",
+                     software.name, *version);
+        break;
+      case VersionStatus::kUnknown:
+        std::println("  Couldn't check that {} {} exists. Using it anyway.",
+                     software.name, *version);
+        return version;
+    }
   }
   return std::nullopt;
 }
@@ -132,10 +149,7 @@ std::optional<Stack> ChooseManualStack() {
     const std::vector<const Software*> options = Compatible(layer, stack);
     std::println("  {}", LayerName(layer));
     for (std::size_t i = 0; i < options.size(); ++i) {
-      std::println("    {}. {}{}", i + 1, options[i]->name,
-                   options[i]->HasVersion()
-                       ? ""
-                       : " (version is set by the language image)");
+      std::println("    {}. {}", i + 1, options[i]->name);
     }
     std::println("    0. Back to main menu");
 
@@ -158,7 +172,7 @@ std::optional<Stack> ChooseManualStack() {
 bool Run() {
   while (true) {
     console::ShowScreen("Main menu");
-    std::println("  1. Quick setup\n  2. Manual\n  0. Quit\n");
+    std::println("  1. Quick\n  2. Manual\n  0. Quit\n");
     const int choice = console::PromptNumber("Choose: ", 0, 2).value_or(0);
     if (choice == 0) return true;
 

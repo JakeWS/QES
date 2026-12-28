@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Quick checks to run after every change. They need no network and install
-// nothing. With --online, checks the latest-version lookups instead.
+// nothing. With --online, checks the version lookups instead.
 
 #include <algorithm>
 #include <cstddef>
@@ -217,7 +217,14 @@ void TestOnline() {
     std::println("{} {}", software.name, version);
     Check(version != kLatest,
           std::format("no version found for {}", software.name));
+    Check(CheckVersion({&software, version}) == VersionStatus::kExists,
+          std::format("{} {} should exist", software.name, version));
+    Check(CheckVersion({&software, "999.9.9"}) == VersionStatus::kMissing,
+          std::format("{} 999.9.9 shouldn't exist", software.name));
   }
+  // npm accepts partial versions, so the check has to as well.
+  Check(CheckVersion({&Find(Id::kNextjs), "16"}) == VersionStatus::kExists,
+        "Next.js 16 should exist");
 }
 
 // Runs the tests and returns whether they all passed.
