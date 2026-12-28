@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The menus, and the steps from a menu choice to an installed stack.
+
+#include <cstddef>
+#include <cstdio>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <print>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "catalog.h"
+#include "console.h"
+#include "installer.h"
+#include "project_files.h"
+#include "versions.h"
+
+namespace fs = std::filesystem;
+
+namespace qes {
+namespace {
+
+// Asks until the answer is a usable name for a new folder. Returns nothing if
+// input ends.
+std::optional<std::string> PromptFolder() {
+  while (std::optional<std::string> name = console::Prompt("Folder name: ")) {
+    std::error_code ignored;
+    if (!IsValidFolderName(*name)) {
+      std::println(
+          "  Use up to 50 letters, digits, '-' or '_', starting with a letter "
+          "or digit.");
+    } else if (fs::exists(*name, ignored)) {
+      std::println("  '{}' already exists. Choose another name.", *name);
+    } else {
+      return name;
+    }
+  }
+  return std::nullopt;
+}
+
+// Returns the full path as UTF-8, which is what std::println expects.
+// path::string() can't represent every folder name on Windows.
+std::string FullPath(const fs::path& path) {
+  std::error_code ignored;
+  const std::u8string text = fs::absolute(path, ignored).u8string();
+  return std::string(text.begin(), text.end());
+}
+
+// Asks for a folder, then writes and installs `stack` there. Returns false if
+// the project files couldn't be written.
+bool InstallStack(const Stack& stack) {
+  std::println("");
+  const std::optional<std::string> name = PromptFolder();
+  if (!name) return true;
+  const fs::path folder = *name;
+  std::println("\n  Installing into {}\n", FullPath(folder));
+
+  if (const std::error_code error = WriteProject(stack, folder)) {
+    std::println(stderr, "\n  Error: couldn't write the project files: {}",
+                 error.message());
+    return false;
+  }
+  if (Install(stack, folder)) {
+    std::println("\n  Done. Application can be started with:\n");
+    std::println("    cd ./{}; docker compose up -d\n", (folder).string());
+  } else {
+    std::println("\n  Something failed. See {} for details.",
+                 (folder / kLogName).string());
+  }
+  std::println("");
+  console::WaitForEnter("Press Enter to close.");
+  return true;
+}
+
+// Shows the ready-made stacks. Returns nothing if the user goes back.
+std::optional<Stack> ChooseQuickStack() {
+  console::ShowScreen("Quick");
+  std::println("  Looking up the latest versions...");
+
+  std::vector<Id> ids;
+  for (const QuickStack& quick : QuickStacks()) {
+    ids.append_range(quick.software);
+  }
+  PreloadLatestVersions(ids);
+
+  console::ShowScreen("Quick");
+  std::vector<Stack> stacks;
+  for (const QuickStack& quick : QuickStacks()) {
+    Stack& stack = stacks.emplace_back();
+    std::println("  {}. {}", stacks.size(), quick.name);
+    for (const Id id : quick.software) {
+      const Software& software = Find(id);
+      stack.choices.emplace_back(&software, LatestVersion(software));
+      std::println("       {} {}", software.name, stack.choices.back().version);
+    }
+    std::println("");
+  }
+  std::println("  0. Back\n");
+
+  const int choice = console::PromptNumber("Choose a stack: ", 0,
+                                           static_cast<int>(stacks.size()))
+                         .value_or(0);
+  if (choice == 0) return std::nullopt;
+  return stacks[choice - 1];
+}
+
+// Asks until the answer is a version of `software` that exists, or one that
+// can't be checked. Returns nothing if input ends.
+std::optional<std::string> PromptVersion(const Software& software) {
+  const std::string latest = LatestVersion(software);
+  // The number is left out if the lookup failed.
+  const std::string question =
+      std::format("{} version (Leave blank for latest{}): ", software.name,
+                  latest == kLatest ? "" : std::format(" | v{}", latest));
+  while (std::optional<std::string> version = console::Prompt(question)) {
+    if (version->starts_with('v')) version->erase(0, 1);
+    if (version->empty() || *version == kLatest) {
+      std::println("  Using {} {}", software.name, latest);
+      return latest;
+    }
+    if (!IsValidVersion(*version)) {
+      std::println("  Enter a version such as 3.1.2.");
+      continue;
+    }
+    switch (CheckVersion({&software, *version})) {
+      case VersionStatus::kExists:
+        return version;
+      case VersionStatus::kMissing:
+        std::println("  Couldn't find {} {}. Try another version.",
+                     software.name, *version);
+        break;
+      case VersionStatus::kUnknown:
+        std::println("  Couldn't check that {} {} exists. Using it anyway.",
+                     software.name, *version);
+        return version;
+    }
+  }
+  return std::nullopt;
+}
+
+// Asks for each layer in turn. Returns nothing if the user goes back.
+std::optional<Stack> ChooseManualStack() {
+  console::ShowScreen("Manual setup");
+  Stack stack;
+  for (const Layer layer : kAllLayers) {
+    const std::vector<const Software*> options = Compatible(layer, stack);
+    std::println("  {}", LayerName(layer));
+    for (std::size_t i = 0; i < options.size(); ++i) {
+      std::println("    {}. {}", i + 1, options[i]->name);
+    }
+    std::println("    0. Back to main menu");
+
+    const int choice =
+        console::PromptNumber("Choose: ", 0, static_cast<int>(options.size()))
+            .value_or(0);
+    if (choice == 0) return std::nullopt;
+    const Software& software = *options[choice - 1];
+    std::optional<std::string> version = "";
+    if (software.HasVersion()) version = PromptVersion(software);
+    if (!version) return std::nullopt;
+    stack.choices.emplace_back(&software, *version);
+    std::println("");
+  }
+  return stack;
+}
+
+// Shows the main menu until the user quits or installs a stack. Returns false
+// if something went wrong.
+bool Run() {
+  while (true) {
+    console::ShowScreen("Main menu");
+    std::println("  1. Quick\n  2. Manual\n  0. Quit\n");
+    const int choice = console::PromptNumber("Choose: ", 0, 2).value_or(0);
+    if (choice == 0) return true;
+
+    if (!DockerIsRunning()) {
+      std::println(
+          "\n  QES needs Docker. Install or start Docker Desktop, then try "
+          "again.\n");
+      console::WaitForEnter("Press Enter to go back.");
+      continue;
+    }
+    const std::optional<Stack> stack =
+        choice == 1 ? ChooseQuickStack() : ChooseManualStack();
+    if (stack) return InstallStack(*stack);
+  }
+}
+
+}  // namespace
+}  // namespace qes
+
+int main() {
+  qes::console::Init();
+  return qes::Run() ? 0 : 1;
+}

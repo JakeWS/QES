@@ -13,11 +13,33 @@ For now I'm going to make this a CLI tool, but assuming I'm still having fun wit
 
 ## What is QES
 
-QES is a lightweight CLI tool built in C++23 dedicated to quickly setting up environements. You can use these as the base of a web server, but the initial thought behind this was to create purposefully vulnerable environments to practice PoCs on.
+QES is a lightweight CLI tool built in C++23 dedicated to quickly set up environements. You can use these as the base of a web server, but the initial thought behind this was to create purposefully vulnerable environments to practice PoCs on. 
+
+## Building Prereqs
+
+You'll need:
+- CMake 3.25+
+- C++23 Compiler
+
+Then run in the root folder:
+1. Configure your compiler with "cmake -B build"
+2. Build the exe with "cmake --build build --config Release"
+3. This'll drop the executable in ~/build/Release/
 
 ## How to use QES
 
-To be written...
+You'll need:
+- Docker Desktop
+
+Simple CLI program that allows you to quickly setup a few tech stacks in individual, but connected containers after a few menus. I chose the ones that are in high usage and made sense to me. They just pull the latest stable versions.
+
+It also allows for manual mode with a few compatability checks so you're not installing NextJS if you chose Python. You'll be prompted for a folder name and the relevant files to run the Docker containers will be created in a new folder with that name, inside whichever folder you ran QES from. Compose them at that point
+
+If you want to add software to the catalog, make sure you watch for little inconsistencies with the version numbering of nginx. Or Flask which was not on EoL.
+
+## Future Work
+
+There's a lot of smaller config details that can be fleshed out, but right now project files has a couple baseline configs. Will work on allowing for more config work in the manual menus.
 
 ## Responsible use
 
