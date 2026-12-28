@@ -2,15 +2,18 @@
 
 #include "console.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdio>
+#include <format>
 #include <iostream>
 #include <optional>
 #include <print>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -39,6 +42,19 @@ bool use_ansi = false;
 
 // Returns `code`, or nothing if the terminal wouldn't understand it.
 std::string_view Ansi(std::string_view code) { return use_ansi ? code : ""; }
+
+// Returns the number that `text` consists of, or nothing if it is anything
+// other than a whole number from `min` to `max`.
+std::optional<int> ParseNumber(std::string_view text, int min, int max) {
+  const char* end = text.data() + text.size();
+  int number = 0;
+  const auto [parsed_to, error] = std::from_chars(text.data(), end, number);
+  if (error != std::errc() || parsed_to != end || number < min ||
+      number > max) {
+    return std::nullopt;
+  }
+  return number;
+}
 
 }  // namespace
 
@@ -75,15 +91,48 @@ std::optional<std::string> Prompt(std::string_view text) {
 
 std::optional<int> PromptNumber(std::string_view text, int min, int max) {
   while (const std::optional<std::string> answer = Prompt(text)) {
-    const char* end = answer->data() + answer->size();
-    int number = 0;
-    const auto [parsed_to, error] =
-        std::from_chars(answer->data(), end, number);
-    if (error == std::errc() && parsed_to == end && number >= min &&
-        number <= max) {
+    if (const std::optional<int> number = ParseNumber(*answer, min, max)) {
       return number;
     }
     std::println("  Please enter a number from {} to {}.", min, max);
+  }
+  return std::nullopt;
+}
+
+std::optional<std::vector<int>> ParseNumbers(std::string_view text, int min,
+                                             int max) {
+  constexpr std::string_view kSeparators = " ,\t";
+  std::vector<int> numbers;
+  while (true) {
+    text.remove_prefix(
+        std::min(text.find_first_not_of(kSeparators), text.size()));
+    if (text.empty()) return numbers;
+    const std::string_view item =
+        text.substr(0, text.find_first_of(kSeparators));
+    text.remove_prefix(item.size());
+
+    const std::optional<int> number = ParseNumber(item, min, max);
+    if (!number) return std::nullopt;
+    if (!std::ranges::contains(numbers, *number)) numbers.push_back(*number);
+  }
+}
+
+std::optional<std::vector<int>> PromptNumbers(std::string_view text, int min,
+                                              int max) {
+  while (const std::optional<std::string> answer = Prompt(text)) {
+    if (auto numbers = ParseNumbers(*answer, min, max)) return numbers;
+    std::println("  Please enter numbers from {} to {}, separated by spaces.",
+                 min, max);
+  }
+  return std::nullopt;
+}
+
+std::optional<bool> PromptYesNo(std::string_view question) {
+  const std::string text = std::format("{} (y/N): ", question);
+  while (const std::optional<std::string> answer = Prompt(text)) {
+    if (*answer == "y" || *answer == "Y") return true;
+    if (answer->empty() || *answer == "n" || *answer == "N") return false;
+    std::println("  Please enter y or n.");
   }
   return std::nullopt;
 }

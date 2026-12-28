@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace qes::console {
 
@@ -26,6 +27,19 @@ std::optional<std::string> Prompt(std::string_view text);
 
 // Asks until the answer is a whole number from `min` to `max`.
 std::optional<int> PromptNumber(std::string_view text, int min, int max);
+
+// Reads a list such as "1, 4 7", where repeats are dropped. Returns nothing if
+// any of it isn't a whole number from `min` to `max`.
+std::optional<std::vector<int>> ParseNumbers(std::string_view text, int min,
+                                             int max);
+
+// Asks until the answer is a list that ParseNumbers() accepts. Enter gives an
+// empty list.
+std::optional<std::vector<int>> PromptNumbers(std::string_view text, int min,
+                                              int max);
+
+// Asks a yes or no question. Enter means no.
+std::optional<bool> PromptYesNo(std::string_view question);
 
 void WaitForEnter(std::string_view text);
 

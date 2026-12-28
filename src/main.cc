@@ -8,8 +8,10 @@
 #include <format>
 #include <optional>
 #include <print>
+#include <span>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "catalog.h"
@@ -141,10 +143,33 @@ std::optional<std::string> PromptVersion(const Software& software) {
   return std::nullopt;
 }
 
+// Asks for Apache's extra settings, except for directory listing, which depends
+// on the language. Returns nothing if input ends.
+std::optional<ApacheOptions> PromptApacheOptions() {
+  ApacheOptions options;
+  const std::optional<bool> http2 =
+      console::PromptYesNo("  HTTP/2, without TLS?");
+  if (!http2) return std::nullopt;
+  options.http2 = *http2;
+
+  const std::span<const ApacheModule> modules = ApacheModules();
+  std::println("    Extra modules");
+  for (std::size_t i = 0; i < modules.size(); ++i) {
+    std::println("      {}. {}", i + 1, modules[i].name);
+  }
+  const std::optional<std::vector<int>> chosen = console::PromptNumbers(
+      "  Choose any, such as 5 6 (Leave blank for none): ", 1,
+      static_cast<int>(modules.size()));
+  if (!chosen) return std::nullopt;
+  options.modules = ApacheModulesToLoad(*chosen);
+  return options;
+}
+
 // Asks for each layer in turn. Returns nothing if the user goes back.
 std::optional<Stack> ChooseManualStack() {
   console::ShowScreen("Manual setup");
   Stack stack;
+  bool configure_apache = false;
   for (const Layer layer : kAllLayers) {
     const std::vector<const Software*> options = Compatible(layer, stack);
     std::println("  {}", LayerName(layer));
@@ -162,6 +187,23 @@ std::optional<Stack> ChooseManualStack() {
     if (software.HasVersion()) version = PromptVersion(software);
     if (!version) return std::nullopt;
     stack.choices.emplace_back(&software, *version);
+    if (software.id == Id::kApache) {
+      const std::optional<bool> configure =
+          console::PromptYesNo("Configure Apache?");
+      if (!configure) return std::nullopt;
+      configure_apache = *configure;
+      if (configure_apache) {
+        std::optional<ApacheOptions> apache = PromptApacheOptions();
+        if (!apache) return std::nullopt;
+        stack.apache = *std::move(apache);
+      }
+    }
+    if (software.id == Id::kPhp && configure_apache) {
+      const std::optional<bool> listing =
+          console::PromptYesNo("Apache directory listing?");
+      if (!listing) return std::nullopt;
+      stack.apache.directory_listing = *listing;
+    }
     std::println("");
   }
   return stack;

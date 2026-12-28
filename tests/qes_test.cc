@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "catalog.h"
+#include "console.h"
 #include "project_files.h"
 #include "subprocess.h"
 #include "versions.h"
@@ -80,6 +81,35 @@ void TestFolderNames() {
         "a 50-character folder should be accepted");
   Check(!IsValidFolderName(std::string(51, 'a')),
         "a 51-character folder should be rejected");
+}
+
+void TestNumberLists() {
+  using Numbers = std::vector<int>;
+  const auto parse = [](std::string_view text) {
+    return console::ParseNumbers(text, 1, 27);
+  };
+  Check(parse("") == Numbers{}, "an empty list should be accepted");
+  Check(parse(" 5,1  27,, 5 ") == Numbers{5, 1, 27},
+        "a list should be split without repeats");
+  for (const auto* bad :
+       {"0", "28", "-1", "a", "5 a", "5 28", "5a", "1.5", "99999999999"}) {
+    Check(!parse(bad), std::format("list '{}' should be rejected", bad));
+  }
+}
+
+void TestApacheModules() {
+  using Names = std::vector<std::string_view>;
+  const auto number = [](std::string_view name) {
+    const auto modules = ApacheModules();
+    const auto it = std::ranges::find(modules, name, &ApacheModule::name);
+    Check(it != modules.end(), std::format("{} should be offered", name));
+    return static_cast<int>(it - modules.begin()) + 1;
+  };
+  Check(ApacheModulesToLoad({}) == Names{}, "no modules");
+  Check(ApacheModulesToLoad(
+            std::vector{number("dav_fs"), number("dav"), number("cgid")}) ==
+            Names{"dav", "dav_fs", "cgid"},
+        "a module should load once, after the one it needs");
 }
 
 void TestCompatibility() {
@@ -208,6 +238,39 @@ void TestProjectFiles(const fs::path& temp) {
         std::format("expected 14 possible stacks but found {}", count));
 }
 
+void TestApacheOptions(const fs::path& temp) {
+  const auto config = [&temp](std::string_view name,
+                              std::initializer_list<Id> ids,
+                              ApacheOptions options) {
+    Stack stack;
+    for (const Id id : ids) stack.choices.emplace_back(&Find(id), "1.2.3");
+    stack.apache = std::move(options);
+    Check(!WriteProject(stack, temp / name),
+          "Apache project should be written");
+    return ReadFile(temp / name / "web" / "apache.conf");
+  };
+  const auto php = {Id::kApache, Id::kPhp, Id::kWordPress, Id::kMySql};
+  const auto flask = {Id::kApache, Id::kPython, Id::kFlask, Id::kSqlite};
+  const ApacheOptions all{
+      .http2 = true, .directory_listing = true, .modules = {"dav", "dav_fs"}};
+
+  const auto plain = config("plain", php, {});
+  Check(!plain.contains("http2") && !plain.contains("Indexes"),
+        "Apache options should be off by default");
+  const auto full = config("full", php, all);
+  Check(full == plain +
+                    "\nLoadModule http2_module modules/mod_http2.so\n"
+                    "Protocols h2c http/1.1\n"
+                    "\nLoadModule dav_module modules/mod_dav.so\n"
+                    "LoadModule dav_fs_module modules/mod_dav_fs.so\n"
+                    "\n<Directory /var/www/html>\n    Options +Indexes\n"
+                    "</Directory>\n",
+        "Apache options should be added to the usual config");
+  const auto http = config("http", flask, all);
+  Check(http.contains("Protocols h2c") && !http.contains("Indexes"),
+        "directory listing should be for PHP only");
+}
+
 void TestOnline() {
   for (const Id id : {Id::kApache, Id::kNginx, Id::kPhp, Id::kNode, Id::kPython,
                       Id::kWordPress, Id::kNextjs, Id::kDjango, Id::kFlask,
@@ -234,6 +297,8 @@ bool RunTests(bool online) {
   } else {
     TestVersions();
     TestFolderNames();
+    TestNumberLists();
+    TestApacheModules();
     TestCompatibility();
     TestImageReferences();
     TestQuickStacks();
@@ -244,7 +309,10 @@ bool RunTests(bool online) {
         std::format("qes-tests-{:08x}", std::random_device()());
     if (!error) fs::create_directory(temp, error);
     Check(!error, "a temporary folder should be created");
-    if (!error) TestProjectFiles(temp);
+    if (!error) {
+      TestProjectFiles(temp);
+      TestApacheOptions(temp);
+    }
     fs::remove_all(temp, error);
   }
   if (failures == 0) {

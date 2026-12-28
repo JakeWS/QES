@@ -71,9 +71,36 @@ struct Choice {
   std::string version;
 };
 
+// An optional Apache module, named without "mod_" or "_module".
+struct ApacheModule {
+  std::string_view name;
+  // Another module that has to be loaded first, or empty.
+  std::string_view needs = "";
+};
+
+// Returns the modules to offer. Each is in the official image, but off.
+std::span<const ApacheModule> ApacheModules();
+
+// Turns numbers from the menu, where 1 is the first of ApacheModules(), into
+// names in the order to load them, including any that they need.
+std::vector<std::string_view> ApacheModulesToLoad(std::span<const int> numbers);
+
+// Extra settings for Apache. The defaults change nothing.
+struct ApacheOptions {
+  // HTTP/2 without TLS, known as h2c.
+  bool http2 = false;
+  // Lists the files in folders that have no index page. Only for PHP stacks, as
+  // the others have no files for Apache to serve.
+  bool directory_listing = false;
+  // Names from ApacheModulesToLoad().
+  std::vector<std::string_view> modules;
+};
+
 // The software chosen so far, at most one per layer.
 struct Stack {
   std::vector<Choice> choices;
+  // Ignored unless Apache is one of the choices.
+  ApacheOptions apache = {};
 
   bool Has(Id id) const;
 

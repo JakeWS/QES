@@ -316,6 +316,27 @@ bool WriteApp(const Stack& stack, const fs::path& app) {
   }
 }
 
+// Returns the text of apache.conf.
+std::string ApacheConfig(const Stack& stack) {
+  const bool php = stack.Has(Id::kPhp);
+  const ApacheOptions& options = stack.apache;
+
+  std::string text(php ? kApachePhp : kApacheHttp);
+  if (options.http2) {
+    text +=
+        "\nLoadModule http2_module modules/mod_http2.so\n"
+        "Protocols h2c http/1.1\n";
+  }
+  if (!options.modules.empty()) text += '\n';
+  for (const std::string_view name : options.modules) {
+    text += std::format("LoadModule {0}_module modules/mod_{0}.so\n", name);
+  }
+  if (options.directory_listing && php) {
+    text += "\n<Directory /var/www/html>\n    Options +Indexes\n</Directory>\n";
+  }
+  return text;
+}
+
 // Returns the text of compose.yaml.
 std::string ComposeFile(const Stack& stack, std::string_view project) {
   const bool apache = stack.Has(Id::kApache);
@@ -397,10 +418,10 @@ std::error_code WriteProject(const Stack& stack, const fs::path& folder) {
   const std::string project = ToLower(folder.filename().string());
   const bool php = stack.Has(Id::kPhp);
   const bool written =
-      (stack.Has(Id::kApache) ? WriteFile(folder / "web" / "apache.conf",
-                                          php ? kApachePhp : kApacheHttp)
-                              : WriteFile(folder / "web" / "nginx.conf",
-                                          php ? kNginxPhp : kNginxHttp)) &&
+      (stack.Has(Id::kApache)
+           ? WriteFile(folder / "web" / "apache.conf", ApacheConfig(stack))
+           : WriteFile(folder / "web" / "nginx.conf",
+                       php ? kNginxPhp : kNginxHttp)) &&
       WriteApp(stack, folder / "app") &&
       WriteFile(folder / ".env",
                 std::format("QES_PORT=8080\nQES_SECRET={}\n", RandomHex(6))) &&

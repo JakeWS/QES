@@ -17,7 +17,8 @@ bool DockerIsRunning();
 
 // Downloads or builds every layer of a project made by WriteProject(), showing
 // the status of each. Carries on past failures so that every problem shows up
-// at once. Returns whether all succeeded.
+// at once. Also checks that Apache accepts its config, printing the error if it
+// doesn't. Returns whether all succeeded.
 bool Install(const Stack& stack, const std::filesystem::path& folder);
 
 }  // namespace qes

@@ -64,6 +64,36 @@ constexpr Software kCatalog[] = {
      kAnyAppFramework},
 };
 
+constexpr ApacheModule kApacheModules[] = {
+    {"auth_digest"},
+    {"authnz_ldap", "ldap"},
+    {"brotli"},
+    {"cache_disk", "cache"},
+    {"cgid"},
+    {"dav"},
+    {"dav_fs", "dav"},
+    {"deflate"},
+    {"ext_filter"},
+    {"include"},
+    {"info"},
+    {"lua"},
+    {"negotiation"},
+    {"proxy_ajp"},
+    {"proxy_balancer", "slotmem_shm"},
+    {"proxy_connect"},
+    {"proxy_ftp"},
+    {"proxy_http"},
+    {"proxy_uwsgi"},
+    {"proxy_wstunnel"},
+    {"remoteip"},
+    {"rewrite"},
+    {"session_cookie", "session"},
+    {"session_crypto", "session"},
+    {"ssl"},
+    {"userdir"},
+    {"vhost_alias"},
+};
+
 constexpr std::array kQuickStacks{
     QuickStack{"WordPress",
                {Id::kApache, Id::kPhp, Id::kWordPress, Id::kMySql}},
@@ -115,6 +145,24 @@ std::vector<const Software*> Compatible(Layer layer, const Stack& so_far) {
     if (item.layer == layer && fits) result.push_back(&item);
   }
   return result;
+}
+
+std::span<const ApacheModule> ApacheModules() { return kApacheModules; }
+
+std::vector<std::string_view> ApacheModulesToLoad(
+    std::span<const int> numbers) {
+  std::vector<std::string_view> names;
+  const auto add = [&names](std::string_view name) {
+    if (!name.empty() && !std::ranges::contains(names, name)) {
+      names.push_back(name);
+    }
+  };
+  for (const int number : numbers) {
+    const ApacheModule& module = kApacheModules[number - 1];
+    add(module.needs);
+    add(module.name);
+  }
+  return names;
 }
 
 std::span<const QuickStack> QuickStacks() { return kQuickStacks; }
