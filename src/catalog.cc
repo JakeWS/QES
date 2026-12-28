@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "catalog.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace qes {
+namespace {
+
+constexpr std::string_view kEolPattern = R"re("latest":\{"name":"([^"]+)")re";
+
+// Values for Software::works_with.
+constexpr std::span<const Id> kAnything;
+constexpr std::array kPhpOnly{Id::kPhp};
+constexpr std::array kNodeOnly{Id::kNode};
+constexpr std::array kPythonOnly{Id::kPython};
+constexpr std::array kWordPressOnly{Id::kWordPress};
+constexpr std::array kAnyAppFramework{Id::kNextjs, Id::kDjango, Id::kFlask};
+
+constexpr Software kCatalog[] = {
+    // clang-format off: keeps the long URL in one piece.
+    {Id::kApache, Layer::kWebServer, "Apache", "httpd", "",
+     "https://endoflife.date/api/v1/products/apache-http-server/releases/latest",
+     kEolPattern, kAnything},
+    // clang-format on
+    {Id::kNginx, Layer::kWebServer, "Nginx", "nginx", "",
+     "https://endoflife.date/api/v1/products/nginx",
+     R"re("latest":\{"name":"(\d+\.\d*[02468]\.\d+)")re", kAnything},
+    {Id::kPhp, Layer::kLanguage, "PHP", "php", "fpm",
+     "https://endoflife.date/api/v1/products/php/releases/latest", kEolPattern,
+     kAnything},
+    {Id::kNode, Layer::kLanguage, "Node.js", "node", "slim",
+     "https://endoflife.date/api/v1/products/nodejs/releases/latest",
+     kEolPattern, kAnything},
+    {Id::kPython, Layer::kLanguage, "Python", "python", "slim",
+     "https://endoflife.date/api/v1/products/python/releases/latest",
+     kEolPattern, kAnything},
+
+    {Id::kWordPress, Layer::kFramework, "WordPress", "", "",
+     "https://endoflife.date/api/v1/products/wordpress/releases/latest",
+     kEolPattern, kPhpOnly},
+    {Id::kNextjs, Layer::kFramework, "Next.js", "", "",
+     "https://endoflife.date/api/v1/products/nextjs/releases/latest",
+     kEolPattern, kNodeOnly},
+    {Id::kDjango, Layer::kFramework, "Django", "", "",
+     "https://endoflife.date/api/v1/products/django/releases/latest",
+     kEolPattern, kPythonOnly},
+    {Id::kFlask, Layer::kFramework, "Flask", "", "",
+     "https://pypi.org/pypi/flask/json", R"re("version":"([^"]+)")re",
+     kPythonOnly},
+    {Id::kMySql, Layer::kDatabase, "MySQL", "mysql", "",
+     "https://endoflife.date/api/v1/products/mysql/releases/latest",
+     kEolPattern, kWordPressOnly},
+    {Id::kPostgres, Layer::kDatabase, "PostgreSQL", "postgres", "",
+     "https://endoflife.date/api/v1/products/postgresql/releases/latest",
+     kEolPattern, kAnyAppFramework},
+    {Id::kSqlite, Layer::kDatabase, "SQLite", "", "", "", "", kAnyAppFramework},
+};
+
+constexpr std::array kQuickStacks{
+    QuickStack{"WordPress",
+               {Id::kApache, Id::kPhp, Id::kWordPress, Id::kMySql}},
+    QuickStack{"Next.js", {Id::kNginx, Id::kNode, Id::kNextjs, Id::kPostgres}},
+    QuickStack{"Django", {Id::kNginx, Id::kPython, Id::kDjango, Id::kPostgres}},
+};
+
+}  // namespace
+
+std::string_view LayerName(Layer layer) {
+  switch (layer) {
+    case Layer::kWebServer:
+      return "Web server";
+    case Layer::kLanguage:
+      return "Language";
+    case Layer::kFramework:
+      return "Framework";
+    case Layer::kDatabase:
+      return "Database";
+  }
+  std::abort();
+}
+
+bool Stack::Has(Id id) const {
+  return std::ranges::any_of(choices, [id](const Choice& choice) {
+    return choice.software->id == id;
+  });
+}
+
+const Choice& Stack::At(Layer layer) const {
+  const auto it = std::ranges::find_if(choices, [layer](const Choice& choice) {
+    return choice.software->layer == layer;
+  });
+  if (it == choices.end()) std::abort();
+  return *it;
+}
+
+const Software& Find(Id id) {
+  return *std::ranges::find(kCatalog, id, &Software::id);
+}
+
+std::vector<const Software*> Compatible(Layer layer, const Stack& so_far) {
+  std::vector<const Software*> result;
+  for (const Software& item : kCatalog) {
+    const bool fits = item.works_with.empty() ||
+                      std::ranges::any_of(item.works_with, [&so_far](Id id) {
+                        return so_far.Has(id);
+                      });
+    if (item.layer == layer && fits) result.push_back(&item);
+  }
+  return result;
+}
+
+std::span<const QuickStack> QuickStacks() { return kQuickStacks; }
+
+std::string ImageReference(const Choice& choice) {
+  const Software& software = *choice.software;
+  if (software.tag_suffix.empty()) {
+    return std::format("{}:{}", software.image, choice.version);
+  }
+  if (choice.version == kLatest) {
+    return std::format("{}:{}", software.image, software.tag_suffix);
+  }
+  return std::format("{}:{}-{}", software.image, choice.version,
+                     software.tag_suffix);
+}
+
+}  // namespace qes
