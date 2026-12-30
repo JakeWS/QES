@@ -212,6 +212,14 @@ std::optional<PhpSetting> ParsePhpSetting(std::string_view text) {
   return PhpSetting{std::string(name), std::string(value)};
 }
 
+std::string DownloadUrl(const WordPressAddon& addon) {
+  return std::format(
+      "https://downloads.wordpress.org/{}/{}{}.zip",
+      addon.kind == WordPressAddon::Kind::kTheme ? "theme" : "plugin",
+      addon.slug,
+      addon.version == kLatest ? "" : std::format(".{}", addon.version));
+}
+
 std::span<const QuickStack> QuickStacks() { return kQuickStacks; }
 
 std::string ImageReference(const Choice& choice) {

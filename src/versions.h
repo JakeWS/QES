@@ -3,6 +3,7 @@
 #ifndef QES_VERSIONS_H_
 #define QES_VERSIONS_H_
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -30,6 +31,19 @@ enum class VersionStatus { kExists, kMissing, kUnknown };
 // have passed IsValidVersion(). Returns kUnknown if there was no clear answer,
 // e.g. when offline.
 VersionStatus CheckVersion(const Choice& choice);
+
+// Reads a name and an optional version, such as "contact-form-7 5.3.1". Without
+// one, the version is "latest". Returns nothing if either isn't valid.
+std::optional<WordPressAddon> ParseWordPressAddon(WordPressAddon::Kind kind,
+                                                  std::string_view text);
+
+// Looks up the latest version of a theme or plugin online. Returns "latest" if
+// that fails.
+std::string LatestVersion(const WordPressAddon& addon);
+
+// Checks online whether a theme or plugin from ParseWordPressAddon() can be
+// downloaded, like CheckVersion().
+VersionStatus CheckAddon(const WordPressAddon& addon);
 
 }  // namespace qes
 

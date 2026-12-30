@@ -169,15 +169,24 @@ def index():
 // ---- Dockerfiles and compose.yaml: templates for std::format ----
 
 // Arguments: PHP image, steps before the extensions, extra extensions, name of
-// the WordPress archive, steps for php.ini.
+// the WordPress archive, steps for themes and plugins, steps for php.ini.
 constexpr char kWordPressDockerfile[] = R"(FROM {}
 {}RUN docker-php-ext-install mysqli{}
 RUN curl -fsSL https://wordpress.org/{}.tar.gz -o /tmp/wordpress.tar.gz \
     && tar -xzf /tmp/wordpress.tar.gz --strip-components=1 -C /var/www/html \
     && rm /tmp/wordpress.tar.gz
-COPY wp-config.php /var/www/html/
+{}COPY wp-config.php /var/www/html/
 RUN chown -R www-data:www-data /var/www/html
 {})";
+
+// Removes any copy that came with WordPress, so that no files of another
+// version are left. PHP unpacks it, as the image has no unzip. Arguments:
+// folder to install into, slug, address of the zip file.
+constexpr char kWordPressAddonStep[] = R"(RUN rm -rf {0}/{1} \
+    && curl -fsSL {2} -o /tmp/addon.zip \
+    && php -r '(new PharData("/tmp/addon.zip"))->extractTo("{0}");' \
+    && rm /tmp/addon.zip
+)";
 
 // Arguments: Node.js image, Next.js package, extra packages.
 constexpr char kNextDockerfile[] = R"(FROM {}
@@ -273,6 +282,29 @@ std::string Package(std::string_view name, std::string_view separator,
   return std::format("{}{}{}", name, separator, version);
 }
 
+// Returns the Dockerfile step that installs a theme or plugin.
+std::string AddonStep(const WordPressAddon& addon) {
+  return std::format(kWordPressAddonStep,
+                     addon.kind == WordPressAddon::Kind::kTheme
+                         ? "/var/www/html/wp-content/themes"
+                         : "/var/www/html/wp-content/plugins",
+                     addon.slug, DownloadUrl(addon));
+}
+
+// Returns the text of wp-config.php.
+std::string WordPressConfig(const WordPressOptions& options) {
+  std::string extra;
+  if (options.theme) {
+    extra +=
+        std::format("define('WP_DEFAULT_THEME', '{}');\n", options.theme->slug);
+  }
+  if (options.debug) extra += "define('WP_DEBUG', true);\n";
+
+  std::string text(kWordPressConfig);
+  if (!extra.empty()) text.insert(text.find("\n$table_prefix"), "\n" + extra);
+  return text;
+}
+
 // Returns the Dockerfile for WordPress. `archive` is the name of its download.
 std::string WordPressDockerfile(const Stack& stack, std::string_view archive) {
   std::string packages;
@@ -294,6 +326,14 @@ std::string WordPressDockerfile(const Stack& stack, std::string_view archive) {
         "    && apt-get install -y --no-install-recommends{}\n",
         packages);
   }
+  std::string addons;
+  if (stack.wordpress.theme) addons += AddonStep(*stack.wordpress.theme);
+  for (const WordPressAddon& plugin : stack.wordpress.plugins) {
+    addons += AddonStep(plugin);
+  }
+  if (stack.wordpress.content_folder) {
+    addons += "COPY wp-content/ /var/www/html/wp-content/\n";
+  }
   // Last, so that changing a setting doesn't rebuild everything.
   const std::string_view settings =
       stack.php.settings.empty()
@@ -301,7 +341,7 @@ std::string WordPressDockerfile(const Stack& stack, std::string_view archive) {
           : "COPY php.ini /usr/local/etc/php/conf.d/qes.ini\n";
   return std::format(kWordPressDockerfile,
                      ImageReference(stack.At(Layer::kLanguage)),
-                     packages + configure, names, archive, settings);
+                     packages + configure, names, archive, addons, settings);
 }
 
 // Returns the text of php.ini.
@@ -326,7 +366,15 @@ bool WriteApp(const Stack& stack, const fs::path& app) {
     case Id::kWordPress: {
       const std::string archive =
           version == kLatest ? "latest" : std::format("wordpress-{}", version);
-      return WriteFile(app / "wp-config.php", kWordPressConfig) &&
+      std::error_code error;
+      if (stack.wordpress.content_folder) {
+        // Empty, for the user to fill.
+        fs::create_directories(app / "wp-content" / "themes", error);
+        if (!error) fs::create_directory(app / "wp-content" / "plugins", error);
+      }
+      return !error &&
+             WriteFile(app / "wp-config.php",
+                       WordPressConfig(stack.wordpress)) &&
              (stack.php.settings.empty() ||
               WriteFile(app / "php.ini", PhpIni(stack.php))) &&
              WriteFile(app / "Dockerfile", WordPressDockerfile(stack, archive));

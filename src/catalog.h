@@ -129,6 +129,32 @@ struct PhpOptions {
   std::vector<PhpSetting> settings;
 };
 
+// A theme or plugin from wordpress.org.
+struct WordPressAddon {
+  enum class Kind { kTheme, kPlugin };
+
+  Kind kind;
+  // The last part of its wordpress.org address, e.g. "contact-form-7".
+  std::string slug;
+  std::string version;
+};
+
+// Returns the address of the zip file to download.
+std::string DownloadUrl(const WordPressAddon& addon);
+
+// Extra settings for WordPress. The defaults change nothing.
+struct WordPressOptions {
+  // Active on the new site, instead of WordPress's own default.
+  std::optional<WordPressAddon> theme;
+  // Installed, but not activated.
+  std::vector<WordPressAddon> plugins;
+  // Shows PHP errors on the page.
+  bool debug = false;
+  // Copies app/wp-content into the site, for themes and plugins that aren't on
+  // wordpress.org.
+  bool content_folder = false;
+};
+
 // The software chosen so far, at most one per layer.
 struct Stack {
   std::vector<Choice> choices;
@@ -136,6 +162,8 @@ struct Stack {
   ApacheOptions apache = {};
   // Ignored unless PHP is one of the choices.
   PhpOptions php = {};
+  // Ignored unless WordPress is one of the choices.
+  WordPressOptions wordpress = {};
 
   bool Has(Id id) const;
 

@@ -209,6 +209,69 @@ std::optional<PhpOptions> PromptPhpOptions() {
   return std::nullopt;
 }
 
+// Asks until the answer is a theme or plugin that exists, or one that can't be
+// checked. The slug is empty if the answer is blank. Returns nothing if input
+// ends.
+std::optional<WordPressAddon> PromptAddon(WordPressAddon::Kind kind,
+                                          std::string_view question) {
+  while (const std::optional<std::string> answer = console::Prompt(question)) {
+    if (answer->empty()) return WordPressAddon{kind, "", ""};
+    std::optional<WordPressAddon> addon = ParseWordPressAddon(kind, *answer);
+    if (!addon) {
+      std::println(
+          "  Enter the name at the end of its wordpress.org address, then a "
+          "version if you like.");
+      continue;
+    }
+    if (addon->version == kLatest) {
+      addon->version = LatestVersion(*addon);
+      // Not every plugin has a download for its latest version number.
+      if (CheckAddon(*addon) == VersionStatus::kMissing) {
+        addon->version = kLatest;
+      }
+    }
+    switch (CheckAddon(*addon)) {
+      case VersionStatus::kExists:
+        std::println("  Using {} {}", addon->slug, addon->version);
+        return addon;
+      case VersionStatus::kMissing:
+        std::println("  Couldn't find {} on wordpress.org. Try another.",
+                     *answer);
+        break;
+      case VersionStatus::kUnknown:
+        std::println("  Couldn't check that {} exists. Using it anyway.",
+                     *answer);
+        return addon;
+    }
+  }
+  return std::nullopt;
+}
+
+// Asks for WordPress's extra settings. Returns nothing if input ends.
+std::optional<WordPressOptions> PromptWordPressOptions() {
+  WordPressOptions options{.content_folder = true};
+  std::optional<WordPressAddon> theme = PromptAddon(
+      WordPressAddon::Kind::kTheme,
+      "  Theme, such as twentytwelve 4.3 (Leave blank for default): ");
+  if (!theme) return std::nullopt;
+  if (!theme->slug.empty()) options.theme = *std::move(theme);
+
+  std::println("    Plugins, one at a time, such as contact-form-7 5.3.1");
+  while (true) {
+    std::optional<WordPressAddon> plugin = PromptAddon(
+        WordPressAddon::Kind::kPlugin, "  Plugin (Leave blank to finish): ");
+    if (!plugin) return std::nullopt;
+    if (plugin->slug.empty()) break;
+    options.plugins.push_back(*std::move(plugin));
+  }
+
+  const std::optional<bool> debug =
+      console::PromptYesNo("  Debug mode, showing PHP errors on the page?");
+  if (!debug) return std::nullopt;
+  options.debug = *debug;
+  return options;
+}
+
 // Asks for each layer in turn. Returns nothing if the user goes back.
 std::optional<Stack> ChooseManualStack() {
   console::ShowScreen("Manual setup");
@@ -256,6 +319,16 @@ std::optional<Stack> ChooseManualStack() {
         std::optional<PhpOptions> php = PromptPhpOptions();
         if (!php) return std::nullopt;
         stack.php = *std::move(php);
+      }
+    }
+    if (software.id == Id::kWordPress) {
+      const std::optional<bool> configure =
+          console::PromptYesNo("Configure WordPress?");
+      if (!configure) return std::nullopt;
+      if (*configure) {
+        std::optional<WordPressOptions> wordpress = PromptWordPressOptions();
+        if (!wordpress) return std::nullopt;
+        stack.wordpress = *std::move(wordpress);
       }
     }
     std::println("");

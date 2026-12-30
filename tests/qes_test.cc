@@ -154,6 +154,29 @@ void TestPhpSettings() {
         "a syntax error should be shown");
 }
 
+void TestWordPressAddons() {
+  using enum WordPressAddon::Kind;
+  const auto url = [](WordPressAddon::Kind kind, std::string_view text) {
+    const auto addon = ParseWordPressAddon(kind, text);
+    return addon ? DownloadUrl(*addon) : "";
+  };
+  Check(url(kTheme, "twentytwelve 4.3") ==
+            "https://downloads.wordpress.org/theme/twentytwelve.4.3.zip",
+        "theme with a version");
+  Check(url(kPlugin, "contact-form-7  v5.3.1") ==
+            "https://downloads.wordpress.org/plugin/contact-form-7.5.3.1.zip",
+        "plugin with a version");
+  Check(url(kPlugin, "contact-form-7") ==
+            "https://downloads.wordpress.org/plugin/contact-form-7.zip",
+        "plugin without a version");
+  for (const auto* bad :
+       {"", " 1.0", "Akismet", "a/b", "../a", "a.b", "-a", "a'b", "a\"b",
+        "a;calc", "a&calc", "$(x)", "a 1.0 2", "a 1;calc", "a new"}) {
+    Check(!ParseWordPressAddon(kPlugin, bad),
+          std::format("plugin '{}' should be rejected", bad));
+  }
+}
+
 void TestCompatibility() {
   const auto options = [](Layer layer, std::initializer_list<Id> chosen) {
     Stack stack;
@@ -353,6 +376,52 @@ void TestPhpOptions(const fs::path& temp) {
         "php.ini should contain the settings");
 }
 
+void TestWordPressOptions(const fs::path& temp) {
+  using enum WordPressAddon::Kind;
+  const auto write = [&temp](std::string_view name, WordPressOptions options) {
+    Stack stack;
+    for (const Id id : {Id::kNginx, Id::kPhp, Id::kWordPress, Id::kMySql}) {
+      stack.choices.emplace_back(&Find(id), "1.2.3");
+    }
+    stack.wordpress = std::move(options);
+    Check(!WriteProject(stack, temp / name),
+          "WordPress project should be written");
+    return temp / name / "app";
+  };
+
+  const auto plain = write("wp-plain", {});
+  const auto plain_config = ReadFile(plain / "wp-config.php");
+  Check(!plain_config.contains("WP_D") && !fs::exists(plain / "wp-content") &&
+            !ReadFile(plain / "Dockerfile").contains("wp-content"),
+        "WordPress options should be off by default");
+
+  const auto full =
+      write("wp-full",
+            {.theme = {{kTheme, "sky", "4.3"}},
+             .plugins = {{kPlugin, "one", "1.0"}, {kPlugin, "two", "latest"}},
+             .debug = true,
+             .content_folder = true});
+  Check(ReadFile(full / "wp-config.php")
+            .contains("true);\n\ndefine('WP_DEFAULT_THEME', 'sky');\n"
+                      "define('WP_DEBUG', true);\n\n$table_prefix"),
+        "wp-config.php should set the theme and debug mode");
+  const auto dockerfile = ReadFile(full / "Dockerfile");
+  const auto theme = dockerfile.find(
+      "RUN rm -rf /var/www/html/wp-content/themes/sky \\\n"
+      "    && curl -fsSL https://downloads.wordpress.org/theme/sky.4.3.zip ");
+  const auto one = dockerfile.find("/plugin/one.1.0.zip ");
+  const auto two = dockerfile.find("/plugin/two.zip ");
+  const auto copy =
+      dockerfile.find("COPY wp-content/ /var/www/html/wp-content/\n");
+  const auto owner = dockerfile.find("RUN chown");
+  Check(theme < one && one < two && two < copy && copy < owner &&
+            owner != std::string::npos,
+        "themes and plugins should be installed in order");
+  Check(fs::is_directory(full / "wp-content" / "themes") &&
+            fs::is_directory(full / "wp-content" / "plugins"),
+        "wp-content should be created");
+}
+
 void TestOnline() {
   for (const Id id : {Id::kApache, Id::kNginx, Id::kPhp, Id::kNode, Id::kPython,
                       Id::kWordPress, Id::kNextjs, Id::kDjango, Id::kFlask,
@@ -370,6 +439,18 @@ void TestOnline() {
   // npm accepts partial versions, so the check has to as well.
   Check(CheckVersion({&Find(Id::kNextjs), "16"}) == VersionStatus::kExists,
         "Next.js 16 should exist");
+
+  using enum WordPressAddon::Kind;
+  for (const auto& [kind, slug] :
+       {std::pair{kTheme, "twentytwelve"}, {kPlugin, "contact-form-7"}}) {
+    const auto version = LatestVersion(WordPressAddon{kind, slug, ""});
+    std::println("{} {}", slug, version);
+    Check(version != kLatest, std::format("no version found for {}", slug));
+    Check(CheckAddon({kind, slug, version}) == VersionStatus::kExists,
+          std::format("{} {} should exist", slug, version));
+    Check(CheckAddon({kind, slug, "999.9"}) == VersionStatus::kMissing,
+          std::format("{} 999.9 shouldn't exist", slug));
+  }
 }
 
 // Runs the tests and returns whether they all passed.
@@ -382,6 +463,7 @@ bool RunTests(bool online) {
     TestNumberLists();
     TestApacheModules();
     TestPhpSettings();
+    TestWordPressAddons();
     TestCompatibility();
     TestImageReferences();
     TestQuickStacks();
@@ -396,6 +478,7 @@ bool RunTests(bool online) {
       TestProjectFiles(temp);
       TestApacheOptions(temp);
       TestPhpOptions(temp);
+      TestWordPressOptions(temp);
     }
     fs::remove_all(temp, error);
   }
