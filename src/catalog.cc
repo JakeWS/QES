@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -94,6 +96,28 @@ constexpr ApacheModule kApacheModules[] = {
     {"vhost_alias"},
 };
 
+constexpr PhpExtension kPhpExtensions[] = {
+    {"bcmath"},
+    {"calendar"},
+    {"exif"},
+    // Building it again where it is built in fails.
+    {"ftp", "", "", "already in PHP 8.1 and older"},
+    // Debian no longer has these packages for the images of older versions.
+    {"gd", "libfreetype-dev libjpeg-dev libpng-dev",
+     "--with-freetype --with-jpeg", "PHP 8.1 or newer"},
+    {"gettext"},
+    {"intl", "libicu-dev", "", "PHP 8.1 or newer"},
+    {"pcntl"},
+    {"pdo_mysql"},
+    {"shmop"},
+    {"soap", "libxml2-dev", "", "PHP 8.1 or newer"},
+    {"sockets"},
+    {"sysvmsg"},
+    {"sysvsem"},
+    {"sysvshm"},
+    {"zip", "libzip-dev"},
+};
+
 constexpr std::array kQuickStacks{
     QuickStack{"WordPress",
                {Id::kApache, Id::kPhp, Id::kWordPress, Id::kMySql}},
@@ -163,6 +187,29 @@ std::vector<std::string_view> ApacheModulesToLoad(
     add(module.name);
   }
   return names;
+}
+
+std::span<const PhpExtension> PhpExtensions() { return kPhpExtensions; }
+
+std::optional<PhpSetting> ParsePhpSetting(std::string_view text) {
+  constexpr std::string_view kLetters =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  constexpr std::string_view kNameCharacters =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+
+  const std::size_t equals = text.find('=');
+  if (equals == std::string_view::npos) return std::nullopt;
+  std::string_view name = text.substr(0, equals);
+  name = name.substr(0, name.find_last_not_of(' ') + 1);
+  std::string_view value = text.substr(equals + 1);
+  value.remove_prefix(std::min(value.find_first_not_of(' '), value.size()));
+
+  if (name.empty() || !kLetters.contains(name.front()) ||
+      name.find_first_not_of(kNameCharacters) != std::string_view::npos ||
+      !std::ranges::all_of(value, [](char c) { return c >= ' ' && c <= '~'; })) {
+    return std::nullopt;
+  }
+  return PhpSetting{std::string(name), std::string(value)};
 }
 
 std::span<const QuickStack> QuickStacks() { return kQuickStacks; }

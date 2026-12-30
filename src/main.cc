@@ -10,6 +10,7 @@
 #include <print>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -143,6 +144,19 @@ std::optional<std::string> PromptVersion(const Software& software) {
   return std::nullopt;
 }
 
+// Lists `items` by number and asks for any of them. Returns their numbers, or
+// nothing if input ends.
+std::optional<std::vector<int>> PromptItems(
+    std::string_view heading, const std::vector<std::string>& items) {
+  std::println("    {}", heading);
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    std::println("      {}. {}", i + 1, items[i]);
+  }
+  return console::PromptNumbers(
+      "  Choose any, such as 5 6 (Leave blank for none): ", 1,
+      static_cast<int>(items.size()));
+}
+
 // Asks for Apache's extra settings, except for directory listing, which depends
 // on the language. Returns nothing if input ends.
 std::optional<ApacheOptions> PromptApacheOptions() {
@@ -152,17 +166,47 @@ std::optional<ApacheOptions> PromptApacheOptions() {
   if (!http2) return std::nullopt;
   options.http2 = *http2;
 
-  const std::span<const ApacheModule> modules = ApacheModules();
-  std::println("    Extra modules");
-  for (std::size_t i = 0; i < modules.size(); ++i) {
-    std::println("      {}. {}", i + 1, modules[i].name);
+  std::vector<std::string> modules;
+  for (const ApacheModule& module : ApacheModules()) {
+    modules.emplace_back(module.name);
   }
-  const std::optional<std::vector<int>> chosen = console::PromptNumbers(
-      "  Choose any, such as 5 6 (Leave blank for none): ", 1,
-      static_cast<int>(modules.size()));
+  const std::optional<std::vector<int>> chosen =
+      PromptItems("Extra modules", modules);
   if (!chosen) return std::nullopt;
   options.modules = ApacheModulesToLoad(*chosen);
   return options;
+}
+
+// Asks for PHP's extra settings. Returns nothing if input ends.
+std::optional<PhpOptions> PromptPhpOptions() {
+  const std::span<const PhpExtension> extensions = PhpExtensions();
+  std::vector<std::string> labels;
+  for (const PhpExtension& extension : extensions) {
+    labels.push_back(
+        extension.note.empty()
+            ? std::string(extension.name)
+            : std::format("{} ({})", extension.name, extension.note));
+  }
+  const std::optional<std::vector<int>> chosen =
+      PromptItems("Extra extensions", labels);
+  if (!chosen) return std::nullopt;
+
+  PhpOptions options;
+  for (const int number : *chosen) {
+    options.extensions.push_back(&extensions[number - 1]);
+  }
+
+  std::println("    php.ini settings, one at a time, such as memory_limit=64M");
+  while (const std::optional<std::string> answer =
+             console::Prompt("  Setting (Leave blank to finish): ")) {
+    if (answer->empty()) return options;
+    if (std::optional<PhpSetting> setting = ParsePhpSetting(*answer)) {
+      options.settings.push_back(*std::move(setting));
+    } else {
+      std::println("  Enter a name and a value, such as memory_limit=64M.");
+    }
+  }
+  return std::nullopt;
 }
 
 // Asks for each layer in turn. Returns nothing if the user goes back.
@@ -203,6 +247,16 @@ std::optional<Stack> ChooseManualStack() {
           console::PromptYesNo("Apache directory listing?");
       if (!listing) return std::nullopt;
       stack.apache.directory_listing = *listing;
+    }
+    if (software.id == Id::kPhp) {
+      const std::optional<bool> configure =
+          console::PromptYesNo("Configure PHP?");
+      if (!configure) return std::nullopt;
+      if (*configure) {
+        std::optional<PhpOptions> php = PromptPhpOptions();
+        if (!php) return std::nullopt;
+        stack.php = *std::move(php);
+      }
     }
     std::println("");
   }

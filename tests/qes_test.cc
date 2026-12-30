@@ -21,6 +21,7 @@
 
 #include "catalog.h"
 #include "console.h"
+#include "installer.h"
 #include "project_files.h"
 #include "subprocess.h"
 #include "versions.h"
@@ -110,6 +111,47 @@ void TestApacheModules() {
             std::vector{number("dav_fs"), number("dav"), number("cgid")}) ==
             Names{"dav", "dav_fs", "cgid"},
         "a module should load once, after the one it needs");
+}
+
+void TestPhpSettings() {
+  const auto check = [](std::string_view text, std::string_view name,
+                        std::string_view value) {
+    const auto setting = ParsePhpSetting(text);
+    Check(setting && setting->name == name && setting->value == value,
+          std::format("setting '{}' should be accepted", text));
+  };
+  check("memory_limit=64M", "memory_limit", "64M");
+  check("cgi.fix_pathinfo = 0", "cgi.fix_pathinfo", "0");
+  check("disable_functions=", "disable_functions", "");
+  check("error_reporting=E_ALL & ~E_NOTICE", "error_reporting",
+        "E_ALL & ~E_NOTICE");
+  check("a=\"b=c\"", "a", "\"b=c\"");
+  for (const auto* bad : {"", "memory_limit", "=1", " =1", "[www]=1", "1a=1",
+                          ";a=1", "a b=1", "a=1\nb=2", "a=\x80"}) {
+    Check(!ParsePhpSetting(bad),
+          std::format("setting '{}' should be rejected", bad));
+  }
+
+  const auto problems = [](std::vector<PhpSetting> settings,
+                           std::string_view info) {
+    return PhpSettingProblems({.settings = std::move(settings)}, info);
+  };
+  constexpr std::string_view kInfo =
+      "phpinfo()\nmemory_limit => 64M => 64M\nmax_memory_limit => -1 => -1\n";
+  Check(problems({{"memory_limit", "64M"}, {"extension", "x"}}, kInfo).empty(),
+        "known settings should give no warning");
+  const auto unknown =
+      problems({{"limit", "1"}, {"made_up", "1"}, {"made_up", "2"}}, kInfo);
+  Check(unknown.size() == 1 && unknown[0].ends_with(": limit, made_up"),
+        "unknown settings should be named once");
+  const auto syntax =
+      problems({{"memory_limit", "(64M"}},
+               std::format("PHP:  syntax error, unexpected '(' in x.ini on "
+                           "line 1\n{}",
+                           kInfo));
+  Check(syntax.size() == 1 &&
+            syntax[0].ends_with(": unexpected '(' in x.ini on line 1"),
+        "a syntax error should be shown");
 }
 
 void TestCompatibility() {
@@ -271,6 +313,46 @@ void TestApacheOptions(const fs::path& temp) {
         "directory listing should be for PHP only");
 }
 
+void TestPhpOptions(const fs::path& temp) {
+  const auto write = [&temp](std::string_view name, PhpOptions options) {
+    Stack stack;
+    for (const Id id : {Id::kNginx, Id::kPhp, Id::kWordPress, Id::kMySql}) {
+      stack.choices.emplace_back(&Find(id), "1.2.3");
+    }
+    stack.php = std::move(options);
+    Check(!WriteProject(stack, temp / name), "PHP project should be written");
+    return ReadFile(temp / name / "app" / "Dockerfile");
+  };
+  const auto extension = [](std::string_view name) {
+    const auto extensions = PhpExtensions();
+    const auto it = std::ranges::find(extensions, name, &PhpExtension::name);
+    Check(it != extensions.end(), std::format("{} should be offered", name));
+    return &*it;
+  };
+
+  const auto plain = write("php-plain", {});
+  Check(plain.contains("\nRUN docker-php-ext-install mysqli\n") &&
+            !plain.contains("apt-get") && !plain.contains("php.ini") &&
+            !fs::exists(temp / "php-plain" / "app" / "php.ini"),
+        "PHP options should be off by default");
+
+  const auto full = write(
+      "php-full",
+      {.extensions = {extension("gd"), extension("exif"), extension("zip")},
+       .settings = {{"memory_limit", "64M"}, {"a", ""}}});
+  Check(full.contains("--no-install-recommends libfreetype-dev libjpeg-dev "
+                      "libpng-dev libzip-dev\n"
+                      "RUN docker-php-ext-configure gd --with-freetype "
+                      "--with-jpeg\n"
+                      "RUN docker-php-ext-install mysqli gd exif zip\n"),
+        "extensions should be installed with their packages");
+  Check(full.ends_with("COPY php.ini /usr/local/etc/php/conf.d/qes.ini\n"),
+        "php.ini should be used");
+  Check(ReadFile(temp / "php-full" / "app" / "php.ini") ==
+            "memory_limit=64M\na=\n",
+        "php.ini should contain the settings");
+}
+
 void TestOnline() {
   for (const Id id : {Id::kApache, Id::kNginx, Id::kPhp, Id::kNode, Id::kPython,
                       Id::kWordPress, Id::kNextjs, Id::kDjango, Id::kFlask,
@@ -299,6 +381,7 @@ bool RunTests(bool online) {
     TestFolderNames();
     TestNumberLists();
     TestApacheModules();
+    TestPhpSettings();
     TestCompatibility();
     TestImageReferences();
     TestQuickStacks();
@@ -312,6 +395,7 @@ bool RunTests(bool online) {
     if (!error) {
       TestProjectFiles(temp);
       TestApacheOptions(temp);
+      TestPhpOptions(temp);
     }
     fs::remove_all(temp, error);
   }

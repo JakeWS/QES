@@ -6,6 +6,7 @@
 #define QES_CATALOG_H_
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -96,11 +97,45 @@ struct ApacheOptions {
   std::vector<std::string_view> modules;
 };
 
+// An optional PHP extension.
+struct PhpExtension {
+  std::string_view name;
+  // Debian packages it needs to build, separated by spaces, or empty.
+  std::string_view packages = "";
+  // Arguments for docker-php-ext-configure, or empty.
+  std::string_view configure = "";
+  // Which PHP versions it is for, or empty if any.
+  std::string_view note = "";
+};
+
+// Returns the extensions to offer. None is in every version of the official
+// image.
+std::span<const PhpExtension> PhpExtensions();
+
+// A line of php.ini.
+struct PhpSetting {
+  std::string name;
+  std::string value;
+};
+
+// Reads a setting such as "memory_limit=64M". Returns nothing if it isn't a
+// name and a value in printable ASCII. PHP may still not know the name.
+std::optional<PhpSetting> ParsePhpSetting(std::string_view text);
+
+// Extra settings for PHP. The defaults change nothing.
+struct PhpOptions {
+  // Never null, and without repeats.
+  std::vector<const PhpExtension*> extensions;
+  std::vector<PhpSetting> settings;
+};
+
 // The software chosen so far, at most one per layer.
 struct Stack {
   std::vector<Choice> choices;
   // Ignored unless Apache is one of the choices.
   ApacheOptions apache = {};
+  // Ignored unless PHP is one of the choices.
+  PhpOptions php = {};
 
   bool Has(Id id) const;
 

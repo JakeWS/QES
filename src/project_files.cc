@@ -168,15 +168,16 @@ def index():
 
 // ---- Dockerfiles and compose.yaml: templates for std::format ----
 
-// Arguments: PHP image, name of the WordPress archive.
+// Arguments: PHP image, steps before the extensions, extra extensions, name of
+// the WordPress archive, steps for php.ini.
 constexpr char kWordPressDockerfile[] = R"(FROM {}
-RUN docker-php-ext-install mysqli
+{}RUN docker-php-ext-install mysqli{}
 RUN curl -fsSL https://wordpress.org/{}.tar.gz -o /tmp/wordpress.tar.gz \
     && tar -xzf /tmp/wordpress.tar.gz --strip-components=1 -C /var/www/html \
     && rm /tmp/wordpress.tar.gz
 COPY wp-config.php /var/www/html/
 RUN chown -R www-data:www-data /var/www/html
-)";
+{})";
 
 // Arguments: Node.js image, Next.js package, extra packages.
 constexpr char kNextDockerfile[] = R"(FROM {}
@@ -209,7 +210,7 @@ CMD ["gunicorn", "-b", "0.0.0.0:8000", "app:app"]
 
 // Only reachable from this computer. These stacks may be vulnerable on purpose.
 // Arguments: project name, web server image, config file volume.
-constexpr char kComposeWeb[] = R"(name: qes-{}
+constexpr char kComposeWeb[] = R"(name: {}
 
 services:
   web:
@@ -272,6 +273,46 @@ std::string Package(std::string_view name, std::string_view separator,
   return std::format("{}{}{}", name, separator, version);
 }
 
+// Returns the Dockerfile for WordPress. `archive` is the name of its download.
+std::string WordPressDockerfile(const Stack& stack, std::string_view archive) {
+  std::string packages;
+  std::string configure;
+  std::string names;
+  for (const PhpExtension* extension : stack.php.extensions) {
+    if (!extension->packages.empty()) {
+      packages += std::format(" {}", extension->packages);
+    }
+    if (!extension->configure.empty()) {
+      configure += std::format("RUN docker-php-ext-configure {} {}\n",
+                               extension->name, extension->configure);
+    }
+    names += std::format(" {}", extension->name);
+  }
+  if (!packages.empty()) {
+    packages = std::format(
+        "RUN apt-get update \\\n"
+        "    && apt-get install -y --no-install-recommends{}\n",
+        packages);
+  }
+  // Last, so that changing a setting doesn't rebuild everything.
+  const std::string_view settings =
+      stack.php.settings.empty()
+          ? ""
+          : "COPY php.ini /usr/local/etc/php/conf.d/qes.ini\n";
+  return std::format(kWordPressDockerfile,
+                     ImageReference(stack.At(Layer::kLanguage)),
+                     packages + configure, names, archive, settings);
+}
+
+// Returns the text of php.ini.
+std::string PhpIni(const PhpOptions& options) {
+  std::string text;
+  for (const PhpSetting& setting : options.settings) {
+    text += std::format("{}={}\n", setting.name, setting.value);
+  }
+  return text;
+}
+
 // Writes the framework's Dockerfile and starter app into the folder `app`.
 // Returns whether it succeeded.
 bool WriteApp(const Stack& stack, const fs::path& app) {
@@ -286,8 +327,9 @@ bool WriteApp(const Stack& stack, const fs::path& app) {
       const std::string archive =
           version == kLatest ? "latest" : std::format("wordpress-{}", version);
       return WriteFile(app / "wp-config.php", kWordPressConfig) &&
-             WriteFile(app / "Dockerfile",
-                       std::format(kWordPressDockerfile, base, archive));
+             (stack.php.settings.empty() ||
+              WriteFile(app / "php.ini", PhpIni(stack.php))) &&
+             WriteFile(app / "Dockerfile", WordPressDockerfile(stack, archive));
     }
     case Id::kNextjs:
       return WriteFile(app / "package.json",
@@ -408,6 +450,10 @@ bool IsValidFolderName(std::string_view name) {
   return !numbered_device && !std::ranges::contains(kDevices, lower);
 }
 
+std::string ProjectName(const fs::path& folder) {
+  return "qes-" + ToLower(folder.filename().string());
+}
+
 std::error_code WriteProject(const Stack& stack, const fs::path& folder) {
   // Never write into a folder that was already there.
   std::error_code error;
@@ -415,7 +461,6 @@ std::error_code WriteProject(const Stack& stack, const fs::path& folder) {
     return error ? error : std::make_error_code(std::errc::file_exists);
   }
 
-  const std::string project = ToLower(folder.filename().string());
   const bool php = stack.Has(Id::kPhp);
   const bool written =
       (stack.Has(Id::kApache)
@@ -425,7 +470,8 @@ std::error_code WriteProject(const Stack& stack, const fs::path& folder) {
       WriteApp(stack, folder / "app") &&
       WriteFile(folder / ".env",
                 std::format("QES_PORT=8080\nQES_SECRET={}\n", RandomHex(6))) &&
-      WriteFile(folder / "compose.yaml", ComposeFile(stack, project));
+      WriteFile(folder / "compose.yaml",
+                ComposeFile(stack, ProjectName(folder)));
   return written ? std::error_code()
                  : std::make_error_code(std::errc::io_error);
 }
